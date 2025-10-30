@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+#
+# Päivitysskripti Fedora- ja Debian/Ubuntu-järjestelmille
+# Tekijä: sampsi & GPT-5
+#
+
+LOGFILE="/var/log/system_update.log"
+TIMESTAMP=$(date +"%Y-%m-%d %H:%M:%S")
+
+GREEN="\e[32m"
+RED="\e[31m"
+YELLOW="\e[33m"
+CYAN="\e[36m"
+RESET="\e[0m"
+
+# Varmistetaan, että skriptiä ajetaan sudo-oikeuksilla
+if [ "$EUID" -ne 0 ]; then
+  echo -e "${RED}Aja tämä skripti sudo:lla!${RESET}"
+  exit 1
+fi
+
+echo "======================" >> "$LOGFILE"
+echo "Päivitys aloitettu: $TIMESTAMP" >> "$LOGFILE"
+
+echo -e "${YELLOW}Tunnistetaan jakelu...${RESET}"
+
+if [ -f /etc/fedora-release ]; then
+    DISTRO="fedora"
+elif [ -f /etc/debian_version ]; then
+    DISTRO="debian"
+else
+    echo -e "${RED}Tuntematon jakelu. Tuettu: Fedora ja Debian/Ubuntu.${RESET}"
+    echo "Tuntematon jakelu, päivitys keskeytetty." >> "$LOGFILE"
+    exit 1
+fi
+
+echo -e "${GREEN}Tunnistettu: ${DISTRO^}${RESET}"
+echo "Tunnistettu jakelu: $DISTRO" >> "$LOGFILE"
+
+# ===============================
+# Fedora
+# ===============================
+if [ "$DISTRO" == "fedora" ]; then
+    echo -e "${YELLOW}Päivitetään Fedora...${RESET}"
+    echo "Päivitetään Fedora..." >> "$LOGFILE"
+
+    dnf upgrade --refresh -y | tee -a "$LOGFILE"
+    dnf autoremove -y | tee -a "$LOGFILE"
+    dnf clean all | tee -a "$LOGFILE"
+
+    echo -e "${CYAN}Tarkistetaan, onko uusi Fedora-versio saatavilla...${RESET}"
+    dnf install dnf-plugin-system-upgrade -y >> "$LOGFILE" 2>&1
+    LATEST_RELEASE=$(dnf repoquery --releasever=999 --disablerepo="*" --enablerepo=fedora --qf "%{releasever}" 2>/dev/null | sort -V | tail -1)
+    CURRENT_RELEASE=$(rpm -E %fedora)
+
+    if [ -n "$LATEST_RELEASE" ] && [ "$LATEST_RELEASE" -gt "$CURRENT_RELEASE" ]; then
+        echo -e "${YELLOW}Uusi Fedora-versio ($LATEST_RELEASE) on saatavilla!${RESET}"
+        echo "Uusi Fedora-versio ($LATEST_RELEASE) saatavilla." >> "$LOGFILE"
+        read -p "Haluatko aloittaa versionpäivityksen nyt? (k/e): " choice
+        if [[ "$choice" =~ ^[Kk]$ ]]; then
+            dnf system-upgrade download --releasever=$LATEST_RELEASE -y | tee -a "$LOGFILE"
+            echo -e "${YELLOW}Lataus valmis, järjestelmä päivitetään seuraavassa käynnistyksessä.${RESET}"
+            echo "Käynnistetään system-upgrade reboot." >> "$LOGFILE"
+            dnf system-upgrade reboot
+            exit 0
+        fi
+    else
+        echo -e "${GREEN}Fedora on jo uusin versio ($CURRENT_RELEASE).${RESET}"
+        echo "Fedora on ajan tasalla." >> "$LOGFILE"
+    fi
+fi
+
+# ===============================
+# Debian / Ubuntu
+# ===============================
+if [ "$DISTRO" == "debian" ]; then
+    echo -e "${YELLOW}Päivitetään Debian/Ubuntu...${RESET}"
+    echo "Päivitetään Debian/Ubuntu..." >> "$LOGFILE"
+
+    apt update -y | tee -a "$LOGFILE"
+    apt full-upgrade -y | tee -a "$LOGFILE"
+    apt dist-upgrade -y | tee -a "$LOGFILE"
+    apt autoremove -y | tee -a "$LOGFILE"
+    apt autoclean -y | tee -a "$LOGFILE"
+
+    echo -e "${CYAN}Tarkistetaan, onko uusi jakeluversio saatavilla...${RESET}"
+    apt install update-manager-core -y >> "$LOGFILE" 2>&1
+    do-release-upgrade -c | tee -a "$LOGFILE"
+
+    echo -e "${YELLOW}Jos uusi versio on saatavilla, voit päivittää sen komennolla:${RESET}"
+    echo -e "${CYAN}sudo do-release-upgrade${RESET}"
+fi
+
+# ===============================
+# Uudelleenkäynnistys
+# ===============================
+if [ -f /var/run/reboot-required ]; then
+    echo -e "${YELLOW}Järjestelmä tarvitsee uudelleenkäynnistyksen.${RESET}"
+    echo "Reboot required." >> "$LOGFILE"
+    read -p "Käynnistetäänkö uudelleen nyt? (k/e): " choice
+    if [[ "$choice" =~ ^[Kk]$ ]]; then
+        echo "Uudelleenkäynnistetään..." >> "$LOGFILE"
+        reboot
+    fi
+else
+    echo -e "${GREEN}Uudelleenkäynnistystä ei tarvita.${RESET}"
+    echo "Reboot not required." >> "$LOGFILE"
+fi
+
+echo "Päivitys valmis: $(date +"%Y-%m-%d %H:%M:%S")" >> "$LOGFILE"
+echo -e "${GREEN}✅ Päivitys suoritettu onnistuneesti!${RESET}"
